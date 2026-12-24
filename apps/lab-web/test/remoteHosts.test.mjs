@@ -23,11 +23,11 @@ test("fetchRemoteHosts reads the admin-gated collection route", () => {
   assert.match(apiSource, /"\/api\/remote-hosts"/);
 });
 
-test("the compute selector leads with explicit Local CUDA on this workbench", () => {
+test("the compute selector leads with an explicit local option on this workbench", () => {
   const localAt = selectorSource.indexOf('<option value="" disabled={localUnavailable}>');
   const hostsAt = selectorSource.indexOf("hosts.map((host)");
   assert.ok(localAt >= 0 && hostsAt > localAt);
-  assert.match(selectorSource, />\s*Local CUDA \(this workbench\)\s*<\/option>/);
+  assert.match(selectorSource, /localTargetLabel\(localDecodeDevice\(localDevice\)\)/);
   assert.match(
     selectorSource,
     /hosts\.map\(\(host\) => \(\s*<option key=\{host\.id\} value=\{host\.id\}>\s*\{host\.label\}/,
@@ -39,7 +39,7 @@ test("empty target means local and an explicit host id is submitted remotely", (
     decodeSource,
     /submitDecodeJob\(\s*captureId,\s*remoteHostId \|\| undefined,\s*controller\.signal,\s*\)/,
   );
-  assert.match(selectorSource, /Empty is an intentional value: it means\s*\* Local CUDA and omits remote_host/);
+  assert.match(selectorSource, /Empty is an intentional value: it means\s*\* the workbench itself and omits remote_host/);
   assert.match(
     decodeApiSource,
     /\?remote_host=\$\{encodeURIComponent\(remoteHostId\)\}/,
@@ -48,7 +48,7 @@ test("empty target means local and an explicit host id is submitted remotely", (
 
 test("remote hosts remain opt-in and stale choices return to local", () => {
   const fallbackAt = remoteHostsSource.indexOf(
-    "// Empty means Local CUDA and is the deliberate default.",
+    "// Empty means local decoding on this workbench and is the deliberate",
   );
   assert.ok(fallbackAt >= 0);
   const block = remoteHostsSource.slice(fallbackAt, fallbackAt + 700);
@@ -72,14 +72,46 @@ test("an explicit compute choice persists without changing the default", () => {
   assert.match(remoteHostsSource, /else window\.localStorage\.removeItem/);
 });
 
-test("Local CUDA uses capability data and remote loading does not hide it", () => {
+test("local availability follows the decode device and remote loading does not hide it", () => {
   assert.match(selectorSource, /localGpu: GpuCapability \| null;/);
-  assert.match(selectorSource, /const localUnavailable = localGpu !== null && !localGpu\.available;/);
+  assert.match(selectorSource, /localDevice\?: DecodeDevice;/);
+  // The local option is only GPU-gated on the CUDA device; a CPU runtime
+  // stays selectable with no GPU present.
+  assert.match(
+    selectorSource,
+    /localDecodeDevice\(localDevice\) === "cuda" &&\s*localGpu !== null &&\s*!localGpu\.available;/,
+  );
   assert.match(selectorSource, /disabled=\{localUnavailable\}/);
   assert.doesNotMatch(selectorSource, /if \(loading\) return/);
   assert.match(selectorSource, /Checking configured remote hosts/);
   assert.match(decodeSource, /localGpu=\{capabilities\?\.gpu \?\? null\}/);
+  assert.match(decodeSource, /localDevice=\{localDevice\}/);
   assert.match(decodeSource, /computeTargetUnavailableReason/);
+});
+
+test("a CPU decode device needs no GPU to run locally", () => {
+  assert.match(typesSource, /export type DecodeDevice = "cpu" \| "cuda";/);
+  assert.match(typesSource, /device\?: DecodeDevice;/);
+  assert.match(
+    selectorSource,
+    /return capabilityDevice === "cpu" \? "cpu" : "cuda";/,
+  );
+  assert.match(
+    decodeSource,
+    /const localDevice = localDecodeDevice\(\s*capabilities\?\.decode_jobs\?\.device\s*\);/,
+  );
+  assert.match(decodeSource, /if \(localDevice === "cpu"\) return null;/);
+});
+
+test("a CUDA decode device stays gated on a present GPU", () => {
+  assert.match(
+    decodeSource,
+    /if \(localDevice === "cpu"\) return null;\s*return capabilities\.gpu\.available\s*\? null/,
+  );
+  assert.match(
+    decodeSource,
+    /if \(localDevice === "cpu"\) return null;[\s\S]*?No CUDA GPU was detected/,
+  );
 });
 
 test("a restored result stays primary when its previous compute target is unavailable", () => {
@@ -103,15 +135,16 @@ test("an empty remote list keeps local visible and links to host setup", () => {
   assert.match(selectorSource, /routeGuideDocumentHref\("docs\/CLOUD_GPU\.md"\)/);
 });
 
-test("the selector provides a compact local and remote GPU setup route", () => {
+test("the selector provides a compact local and remote setup route", () => {
   assert.match(selectorSource, /<details className="compute-target-setup">/);
-  assert.match(selectorSource, /Set up a GPU/);
   assert.match(selectorSource, /make download-assets/);
   assert.match(selectorSource, /make bootstrap-research-gpu/);
   assert.match(
     selectorSource,
     /CUBED_CORE_DECODE_MODE=native make workbench-decode-gpu/,
   );
+  assert.match(selectorSource, /make bootstrap-decode-cpu/);
+  assert.match(selectorSource, /make workbench-decode-cpu/);
   assert.match(selectorSource, /attach your SSH public key/);
   assert.match(selectorSource, /BatchMode=yes/);
   assert.match(selectorSource, /provision_gpu_box\.sh/);

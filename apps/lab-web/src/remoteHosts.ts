@@ -33,7 +33,8 @@ export interface RemoteHostSelection {
   // rejected because its remote_host id no longer exists there calls this
   // instead of leaving the stale id from localStorage failing on every
   // retry; once the list lands, the fallback effect below returns to local
-  // CUDA rather than silently choosing a different remote machine.
+  // decoding on this workbench rather than silently choosing a different
+  // remote machine.
   refresh: () => void;
 }
 
@@ -88,10 +89,11 @@ export function useRemoteHostSelection(skip = false): RemoteHostSelection {
     writeStoredHostId(next);
   }, []);
 
-  // Empty means Local CUDA and is the deliberate default. Preserve an
-  // explicit stored remote choice while it still exists, but never
-  // auto-select the environment default or first remote host. This also
-  // covers a post-refresh() list that dropped the selected id.
+  // Empty means local decoding on this workbench and is the deliberate
+  // default. Preserve an explicit stored remote choice while it still
+  // exists, but never auto-select the environment default or first remote
+  // host. This also covers a post-refresh() list that dropped the selected
+  // id.
   useEffect(() => {
     if (skip || loading || !selectedId) return;
     if (hosts.some((host) => host.id === selectedId)) return;

@@ -14,7 +14,9 @@ DECODE_MODE_ENV = "CUBED_CORE_DECODE_MODE"
 DECODE_COMMAND_ENV = "CUBED_CORE_DECODE_COMMAND"
 DECODE_RUNNER_LABEL_ENV = "CUBED_CORE_DECODE_RUNNER_LABEL"
 LOCAL_BROWSER_AUTH_ENV = "CUBED_CORE_LOCAL_BROWSER_AUTH"
+DECODE_DEVICE_ENV = "CUBED_CORE_DECODE_DEVICE"
 DECODE_MODES = frozenset({"disabled", "native", "external"})
+DECODE_DEVICES = frozenset({"cpu", "cuda"})
 REQUIRED_REPOSITORY_PATHS = (
     "pyproject.toml",
     "config/tooling.json",
@@ -86,6 +88,17 @@ def _decode_mode(value: str) -> str:
     return normalized
 
 
+def _decode_device(value: str) -> str:
+    # Blank keeps the released GPU behavior; deployments that run the pipeline
+    # on CPU hardware opt in explicitly.
+    normalized = value.strip()
+    if not normalized:
+        return "cuda"
+    if normalized not in DECODE_DEVICES:
+        raise ValueError(f"{DECODE_DEVICE_ENV} must be cpu or cuda")
+    return normalized
+
+
 def _label_predict_command(value: str) -> tuple[str, ...]:
     if not value.strip():
         return ()
@@ -138,6 +151,9 @@ class Settings:
     decode_mode: str = "disabled"
     decode_command: tuple[str, ...] = ()
     decode_runner_label: str = ""
+    # The device the decode pipeline runs on: cuda (default, the released GPU
+    # path) or cpu (the serial OpenCV/ONNX path on CPU-only hosts).
+    decode_device: str = "cuda"
     label_predict_command: tuple[str, ...] = ()
     label_model_path: Path | None = None
     tracker_model_manifest: Path | None = None
@@ -210,6 +226,7 @@ class Settings:
             decode_mode=decode_mode,
             decode_command=decode_command,
             decode_runner_label=os.environ.get(DECODE_RUNNER_LABEL_ENV, "").strip()[:120],
+            decode_device=_decode_device(os.environ.get(DECODE_DEVICE_ENV, "")),
             label_predict_command=_label_predict_command(
                 os.environ.get("CUBED_CORE_LABEL_PREDICT_COMMAND", "")
             ),

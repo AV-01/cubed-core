@@ -41,6 +41,9 @@ tracker-gpu = [
     "opencv-python-headless>=4.10,<5",
     "onnxruntime-gpu[cuda,cudnn]==1.23.2",
 ]
+research-cpu = [
+    "scipy>=1.13,<2",
+]
 research-gpu = [
     "av>=12,<17",
     "onnx==1.17.0",

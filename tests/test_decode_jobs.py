@@ -233,6 +233,7 @@ def _settings(
     decode_command: tuple[str, ...] = (),
     decode_mode: str = "disabled",
     decode_runner_label: str = "",
+    decode_device: str = "cuda",
 ) -> Settings:
     repo_root = _repo(tmp_path)
     workspace = tmp_path / "workspace"
@@ -251,6 +252,7 @@ def _settings(
         decode_mode=decode_mode,
         decode_command=decode_command,
         decode_runner_label=decode_runner_label,
+        decode_device=decode_device,
     )
 
 
@@ -509,6 +511,7 @@ def test_decode_capability_is_disabled_and_fails_closed_without_configuration(
     assert capability["output_schema"] == "cubed-core/decode-result-v1"
     assert capability["profile"] == "local_camera_v1"
     assert capability["evidence_scope"] == "reconstruction-evidence-with-replay-check"
+    assert capability["device"] == "cuda"
 
 
 def test_decode_mode_and_command_are_read_from_the_environment(
@@ -1235,6 +1238,51 @@ def test_decode_job_rejects_an_unknown_remote_host_id(
         )
         assert response.status_code == 400
         assert "bogus-host" in response.json()["detail"]
+
+
+def test_runner_environment_sends_the_local_device_to_local_jobs_only(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The chosen decode device reaches a local runner subprocess, including
+    over a contaminated host environment, and never reaches a remote-host job:
+    the remote machine runs on its own hardware, so a CPU-only API host must
+    not silently force a remote GPU worker onto CPU."""
+
+    settings = _settings(
+        tmp_path,
+        {},
+        decode_mode="native",
+        decode_device="cpu",
+    )
+    monkeypatch.setenv("CUBED_CORE_DECODE_DEVICE", "stale-host-export")
+
+    local = decode_jobs_module._runner_environment(settings)
+    assert local["CUBED_CORE_DECODE_DEVICE"] == "cpu"
+
+    remote = decode_jobs_module._runner_environment(
+        settings,
+        overrides={
+            "CUBED_REMOTE_SSH_DEST": "root@203.0.113.55",
+            "CUBED_REMOTE_SSH_PORT": "22",
+        },
+    )
+    assert "CUBED_CORE_DECODE_DEVICE" not in remote
+    assert remote["CUBED_REMOTE_SSH_DEST"] == "root@203.0.113.55"
+
+
+def test_decode_capability_reports_the_configured_device(
+    tmp_path: Path,
+    color_calibration_payload: dict[str, Any],
+) -> None:
+    settings = _settings(
+        tmp_path,
+        color_calibration_payload,
+        decode_mode="native",
+        decode_device="cpu",
+    )
+    capability = decode_capability(settings)
+    assert capability["device"] == "cpu"
 
 
 def test_native_decode_job_with_remote_host_uses_the_bundled_external_runner(
@@ -2559,3 +2607,110 @@ def test_native_decode_runner_rejects_a_runtime_asset_that_changed(
             runner=_RecordingRunner(nvdec_ok=False, result=_minimal_result()),
         )
     assert excinfo.value.code == "artifact_mismatch"
+
+
+def test_native_decode_runner_cpu_device_omits_gpu_flags_and_nvdec_probe(
+    tmp_path: Path,
+    color_calibration_payload: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A CPU-device run drives geo_read's serial OpenCV/ONNX path: no
+    --gpu-reads/--gpu-warp, no NVDEC probe subprocess, no GPU decode flag,
+    CPU ORT with the CUDA requirement lifted, and the device preserved in
+    every stage environment the decode shell needs to see."""
+
+    repo_root = _repo(tmp_path)
+    workspace = tmp_path / "workspace"
+    _capture(workspace, color_calibration_payload)
+    capture_dir = workspace / "captures" / CAPTURE_ID
+    job_id = "e" * 32
+    job_dir = workspace / "decode-jobs" / job_id
+    job_dir.mkdir(parents=True)
+    request_path = _native_request(repo_root, job_dir, capture_dir)
+    output_path = job_dir / "decode-result.json"
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    monkeypatch.setenv("CUBED_CORE_REPO_ROOT", str(repo_root))
+    monkeypatch.setenv("CUBED_CORE_DECODE_DEVICE", "cpu")
+    monkeypatch.delenv("CUBED_NVDEC", raising=False)
+    monkeypatch.delenv("ORT_INTRA_OP_THREADS", raising=False)
+
+    runner = _RecordingRunner(nvdec_ok=True, result=_minimal_result())
+    native_decode_runner.run(
+        request_path,
+        output_path,
+        scratch_root=scratch,
+        runner=runner,
+    )
+
+    stages = [
+        next(
+            (
+                script
+                for script in (
+                    "check_nvdec.py",
+                    "geo_read.py",
+                    "gen_motion_events.py",
+                    "extract_alignfeat.py",
+                    "run_research_decode.sh",
+                )
+                if any(part.endswith(script) for part in call["command"])
+            ),
+            None,
+        )
+        for call in runner.calls
+    ]
+    # The exact-video NVDEC probe never runs on the CPU device.
+    assert stages == [
+        "geo_read.py",
+        "gen_motion_events.py",
+        "extract_alignfeat.py",
+        "run_research_decode.sh",
+    ]
+
+    geo_call = runner.calls[0]
+    assert "--gpu-reads" not in geo_call["command"]
+    assert "--gpu-warp" not in geo_call["command"]
+    assert "--gpu-decode" not in geo_call["command"]
+    assert "CUBED_GPU_DECODE" not in geo_call["env"]
+
+    for call in runner.calls:
+        assert call["env"]["CUBED_CORE_DECODE_DEVICE"] == "cpu"
+        assert call["env"]["CUBED_ORT_PROVIDERS"] == "cpu"
+        assert call["env"]["CUBED_ORT_REQUIRE_CUDA"] == "0"
+        assert (
+            call["env"]["ORT_INTRA_OP_THREADS"]
+            == native_decode_runner.CPU_ORT_INTRA_OP_THREADS
+        )
+
+    assert json.loads(output_path.read_text(encoding="utf-8"))["recording_id"] == CAPTURE_ID
+
+
+def test_native_decode_runner_cpu_device_rejects_nvdec_require(
+    tmp_path: Path,
+    color_calibration_payload: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """CPU + an explicit NVDEC requirement is a contradiction the runner
+    rejects up front rather than silently ignoring the GPU requirement."""
+
+    repo_root = _repo(tmp_path)
+    workspace = tmp_path / "workspace"
+    _capture(workspace, color_calibration_payload)
+    job_id = "d" * 32
+    job_dir = workspace / "decode-jobs" / job_id
+    job_dir.mkdir(parents=True)
+    request_path = _native_request(repo_root, job_dir, workspace / "captures" / CAPTURE_ID)
+    monkeypatch.setenv("CUBED_CORE_REPO_ROOT", str(repo_root))
+    monkeypatch.setenv("CUBED_CORE_DECODE_DEVICE", "cpu")
+    monkeypatch.setenv("CUBED_NVDEC", "require")
+
+    with pytest.raises(native_decode_runner.NativeDecodeRunnerError) as excinfo:
+        native_decode_runner.run(
+            request_path,
+            job_dir / "decode-result.json",
+            scratch_root=tmp_path,
+            runner=_RecordingRunner(nvdec_ok=True, result=_minimal_result()),
+        )
+    assert excinfo.value.code == "invalid_configuration"
+    assert "cannot require NVDEC" in str(excinfo.value.message)

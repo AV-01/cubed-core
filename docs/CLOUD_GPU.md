@@ -1,6 +1,27 @@
-# GPU setup
+# CPU and GPU setup
 
-Live Decode requires NVIDIA CUDA. The base workbench and Demo do not.
+Live Decode supports explicit CPU or NVIDIA CUDA execution. The base
+workbench and Demo do not run reconstruction.
+
+## Local CPU
+
+After the standard setup and release-asset download:
+
+```bash
+make bootstrap-decode-cpu BOOTSTRAP_PYTHON=python3.12
+make download-assets
+make doctor-decode-cpu
+make workbench-decode-cpu
+```
+
+The CPU workbench enables native decoding with
+`CUBED_CORE_DECODE_DEVICE=cpu` and shows **Local CPU (this workbench)**.
+It runs OpenCV video decoding, ONNX Runtime CPU inference, and the same
+NumPy legal-state search without PyTorch, CUDA, or NVDEC. All input frames,
+the starting scramble, calibration, and replay validation are retained.
+This is offline processing. CPU support is not a real-time performance claim.
+
+## CUDA targets
 
 The Decode page uses one **Compute target** selector:
 
@@ -56,8 +77,9 @@ Runtime provider checks. The job also fails visibly if those runtime
 dependencies are unavailable. Known readable nonstandard rates and resolutions
 remain warnings.
 
-The reads stage requires `torch.cuda` and ONNX Runtime's
+In CUDA mode, the reads stage requires `torch.cuda` and ONNX Runtime's
 `CUDAExecutionProvider`. It stops rather than silently falling back to CPU.
+Select CPU mode explicitly to use the CPU pipeline.
 
 ## Remote GPU with Vast.ai or SSH
 

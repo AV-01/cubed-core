@@ -1,7 +1,6 @@
 """Tests for the public research decode runner + from-video reads bridge.
 
-Dry-run / arg-parsing only — never a functional decode or a video read (those
-run on the GPU box). They pin:
+Dry-run / arg-parsing only — never a functional decode or a video read. They pin:
 
 * the CFG self-stamp token stream: the runner's ``cfg=<name>[cksum:<HASH>]``
   reproduces run_decode.sh's mechanism exactly — a POSIX ``cksum`` over the

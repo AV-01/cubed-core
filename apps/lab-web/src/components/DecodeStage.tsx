@@ -23,6 +23,7 @@ import type {
   RemoteHost,
   DecodeJobState,
 } from "../types";
+import { localDecodeDevice } from "./ComputeTargetSelector";
 import { formatFinishedAt, isTerminalDecodeState } from "../decodeJobContract";
 import {
   decodeStageChips,
@@ -351,24 +352,29 @@ export function DecodeStage({
 
   const selectedRemoteHost =
     remoteHosts.find((host) => host.id === remoteHostId) ?? null;
+  // Which device local decode runs on. A CPU runtime works without a GPU;
+  // a CUDA runtime stays gated on one actually being present.
+  const localDevice = localDecodeDevice(capabilities?.decode_jobs?.device);
   const computeTargetUnavailableReason = useMemo(() => {
     if (capabilities === null) return null;
     if (!remoteHostId) {
+      if (localDevice === "cpu") return null;
       return capabilities.gpu.available
         ? null
         : capabilities.gpu.reason ??
-            "No CUDA GPU was detected on this workbench. Configure a remote GPU host or run the API on a CUDA machine.";
+            "No CUDA GPU was detected on this workbench. Configure a remote GPU host, run the API on a CUDA machine, or switch its decode runtime to CPU.";
     }
     if (selectedRemoteHost) return null;
     if (remoteHostsLoading) {
       return "The configured remote host list is still loading.";
     }
     if (remoteHostsError) {
-      return "The selected remote host could not be verified. Refresh the host list or choose Local CUDA.";
+      return "The selected remote host could not be verified. Refresh the host list or choose local decoding on this workbench.";
     }
-    return "That remote host is no longer configured. Choose Local CUDA or another host.";
+    return "That remote host is no longer configured. Choose local decoding on this workbench or another host.";
   }, [
     capabilities,
+    localDevice,
     remoteHostId,
     remoteHostsError,
     remoteHostsLoading,
@@ -720,8 +726,9 @@ export function DecodeStage({
         <label className="field-label" htmlFor="decode-compute-target-select">
           <span>Compute target</span>
           <small>
-            Local CUDA runs on this workbench. Configured hosts use the remote
-            GPU bridge.
+            Local decoding runs on this workbench's{" "}
+            {localDevice === "cpu" ? "CPU" : "CUDA GPU"}. Configured hosts use
+            the remote GPU bridge.
           </small>
         </label>
         <ComputeTargetSelector
@@ -729,6 +736,7 @@ export function DecodeStage({
           selectedId={remoteHostId}
           onChange={onRemoteHostIdChange}
           localGpu={capabilities?.gpu ?? null}
+          localDevice={localDevice}
           idPrefix="decode"
           disabled={decodeRunning}
           loading={remoteHostsLoading}

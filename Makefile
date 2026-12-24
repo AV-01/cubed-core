@@ -3,6 +3,9 @@ CUBED_CORE := .venv/bin/cubed-core
 LABEL_CPU_VENV := .venv-label-cpu
 LABEL_CPU_PYTHON := $(LABEL_CPU_VENV)/bin/python
 LABEL_CPU_CLI := $(LABEL_CPU_VENV)/bin/cubed-core
+DECODE_CPU_VENV := .venv-decode-cpu
+DECODE_CPU_PYTHON := $(DECODE_CPU_VENV)/bin/python
+DECODE_CPU_CLI := $(DECODE_CPU_VENV)/bin/cubed-core
 DECODE_GPU_VENV := .venv-decode-gpu
 DECODE_GPU_PYTHON := $(DECODE_GPU_VENV)/bin/python
 DECODE_GPU_CLI := $(DECODE_GPU_VENV)/bin/cubed-core
@@ -33,19 +36,19 @@ DECODE_WORKSPACE ?= $(if $(CUBED_CORE_WORKSPACE),$(CUBED_CORE_WORKSPACE),$(CURDI
 .DEFAULT_GOAL := help
 
 .PHONY: help
-.PHONY: api bootstrap bootstrap-compute-gpu bootstrap-decode-gpu bootstrap-label-cpu bootstrap-research-gpu bootstrap-training check
+.PHONY: api bootstrap bootstrap-compute-gpu bootstrap-decode-cpu bootstrap-decode-gpu bootstrap-label-cpu bootstrap-research-gpu bootstrap-training check
 .PHONY: cloud-smoke cloud-smoke-gpu compose-check dev
 .PHONY: docker-cpu docker-decode-gpu docker-gpu-check docker-label-cpu docker-workspace
 .PHONY: decode-preflight doctor download-assets download-dataset download-decode-support
 .PHONY: download-demo download-runtime
 .PHONY: format frontend-sbom-check lint lock-check package-tracker-models provision-gpu-box
-.PHONY: doctor-decode-gpu doctor-label-cpu
+.PHONY: doctor-decode-cpu doctor-decode-gpu doctor-label-cpu
 .PHONY: hub
 .PHONY: node-version-check python-sbom-check sbom-check uv-version-check
 .PHONY: release-evidence release-evidence-verify
 .PHONY: remote-doctor
 .PHONY: test web web-build web-test workbench
-.PHONY: workbench-decode-gpu workbench-label-cpu
+.PHONY: workbench-decode-cpu workbench-decode-gpu workbench-label-cpu
 
 help:
 	@echo "Cubed Core"
@@ -62,6 +65,10 @@ help:
 	@echo "  make download-dataset   fetch, verify, and register the pinned public videos for Decode"
 	@echo "  make bootstrap-label-cpu"
 	@echo "                          create the optional native Label model environment"
+	@echo "  make bootstrap-decode-cpu"
+	@echo "                          create the CPU-only Decode environment"
+	@echo "  make workbench-decode-cpu"
+	@echo "                          run the workbench with local CPU Decode enabled"
 	@echo "  make bootstrap-decode-gpu"
 	@echo "                          create the local CUDA Decode environment"
 	@echo "  make bootstrap-research-gpu"
@@ -101,6 +108,14 @@ bootstrap-label-cpu: uv-version-check node-version-check
 		$(UV) sync --locked --extra dev --extra label --extra decode \
 			--extra tracker-cpu
 	$(UV) pip check --python $(LABEL_CPU_PYTHON)
+	npm --prefix $(WEB_DIR) ci
+
+bootstrap-decode-cpu: uv-version-check node-version-check
+	$(BOOTSTRAP_PYTHON) -m venv $(DECODE_CPU_VENV)
+	UV_PROJECT_ENVIRONMENT="$(CURDIR)/$(DECODE_CPU_VENV)" \
+		$(UV) sync --locked --extra dev --extra label --extra decode \
+			--extra tracker-cpu --extra research-cpu
+	$(UV) pip check --python $(DECODE_CPU_PYTHON)
 	npm --prefix $(WEB_DIR) ci
 
 bootstrap-decode-gpu: uv-version-check node-version-check
@@ -168,6 +183,12 @@ doctor-label-cpu:
 	CUBED_CORE_TRACKER_MODEL_MANIFEST="$${CUBED_CORE_TRACKER_MODEL_MANIFEST:-$(CURDIR)/models/local/manifest.json}" \
 	CUBED_CORE_TRACKER_ONNX_PROVIDERS=CPUExecutionProvider \
 		$(LABEL_CPU_CLI) doctor
+
+doctor-decode-cpu:
+	CUBED_CORE_DECODE_MODE=native CUBED_CORE_DECODE_DEVICE=cpu \
+	CUBED_CORE_TRACKER_MODEL_MANIFEST="$${CUBED_CORE_TRACKER_MODEL_MANIFEST:-$(RELEASE_ASSET_DIR)/camera-tracker-v1-runtime/manifest.json}" \
+	CUBED_CORE_TRACKER_ONNX_PROVIDERS=CPUExecutionProvider \
+		$(DECODE_CPU_CLI) doctor
 
 doctor-decode-gpu:
 	PYTHONPATH="$(CURDIR):$(CURDIR)/scripts" \
@@ -252,6 +273,12 @@ workbench: web-build
 
 workbench-label-cpu: web-build
 	$(LABEL_CPU_CLI) serve
+
+workbench-decode-cpu: web-build
+	CUBED_CORE_DECODE_MODE=native CUBED_CORE_DECODE_DEVICE=cpu \
+	CUBED_CORE_TRACKER_MODEL_MANIFEST="$${CUBED_CORE_TRACKER_MODEL_MANIFEST:-$(RELEASE_ASSET_DIR)/camera-tracker-v1-runtime/manifest.json}" \
+	CUBED_CORE_TRACKER_ONNX_PROVIDERS=CPUExecutionProvider \
+		$(DECODE_CPU_CLI) serve
 
 workbench-decode-gpu: web-build
 	$(DECODE_GPU_CLI) serve

@@ -155,3 +155,33 @@ def test_tracker_provider_list_rejects_invalid_or_duplicate_values(
     monkeypatch.setenv("CUBED_CORE_TRACKER_ONNX_PROVIDERS", value)
     with pytest.raises(ValueError, match="CUBED_CORE_TRACKER_ONNX_PROVIDERS"):
         Settings.from_env(repo_root=tmp_path)
+
+@pytest.mark.parametrize("value", ["cpu", "cuda", "  cpu  "])
+def test_decode_device_accepts_the_supported_values(
+    tmp_path,
+    monkeypatch,
+    value: str,
+) -> None:
+    monkeypatch.setenv("CUBED_CORE_DECODE_DEVICE", value)
+    assert Settings.from_env(repo_root=tmp_path).decode_device == value.strip()
+
+
+@pytest.mark.parametrize("value", ["GPU", "CUDA", "metal", "0", "on", "cpu cuda"])
+def test_decode_device_rejects_unsupported_values(
+    tmp_path,
+    monkeypatch,
+    value: str,
+) -> None:
+    monkeypatch.setenv("CUBED_CORE_DECODE_DEVICE", value)
+    with pytest.raises(ValueError, match="CUBED_CORE_DECODE_DEVICE"):
+        Settings.from_env(repo_root=tmp_path)
+
+
+def test_decode_device_defaults_to_cuda_when_unset_or_blank(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    monkeypatch.delenv("CUBED_CORE_DECODE_DEVICE", raising=False)
+    assert Settings.from_env(repo_root=tmp_path).decode_device == "cuda"
+    monkeypatch.setenv("CUBED_CORE_DECODE_DEVICE", "")
+    assert Settings.from_env(repo_root=tmp_path).decode_device == "cuda"

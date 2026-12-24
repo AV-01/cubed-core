@@ -521,7 +521,7 @@ export function VideoImportWorkbench() {
             >
               <span>
                 <strong>Decode</strong>
-                <small>Check readiness and choose a CUDA runner.</small>
+                <small>Check readiness and choose a decode target.</small>
               </span>
               <b aria-hidden="true">→</b>
             </Link>

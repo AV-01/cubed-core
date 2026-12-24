@@ -403,11 +403,8 @@ test("a poll failure hides stale progress instead of leaving it beside the error
 
 test("the one standard decode lane locks its compute target while running", () => {
   assert.match(decodeSource, /<ComputeTargetSelector[\s\S]*?disabled=\{decodeRunning\}/);
-  assert.match(
-    decodeSource,
-    /Local CUDA runs on this workbench\. Configured hosts use the remote\s+GPU bridge\./,
-  );
   assert.match(decodeSource, /localGpu=\{capabilities\?\.gpu \?\? null\}/);
+  assert.match(decodeSource, /localDevice=\{localDevice\}/);
   assert.equal(
     countMatches(decodeSource, /onClick=\{\(\) => void runDecode\(\)\}/g),
     1,

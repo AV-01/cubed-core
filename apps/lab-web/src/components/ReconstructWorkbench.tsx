@@ -220,8 +220,9 @@ export function ReconstructWorkbench() {
           <p className="eyebrow">Camera-only reconstruction</p>
           <h1>Decode</h1>
           <p className="page-description">
-            Prepare one workspace capture, choose its CUDA runner, and review
-            the reconstructed move sequence.
+            Prepare one workspace capture, choose where it decodes, on this
+            workbench or a remote GPU host, and review the reconstructed move
+            sequence.
           </p>
         </div>
         <Link className="text-button" to="/demo">

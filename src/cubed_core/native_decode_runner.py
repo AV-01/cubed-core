@@ -47,6 +47,13 @@ REQUEST_MAX_BYTES = 1024 * 1024
 CALIBRATION_MAX_BYTES = 8 * 1024**2
 WORKSTATION_MAX_BYTES = 32 * 1024**2
 NVDEC_POLICIES = ("auto", "off", "require")
+DECODE_DEVICE_ENV = "CUBED_CORE_DECODE_DEVICE"
+DECODE_DEVICES = ("cpu", "cuda")
+# Conservative per-process CPU inference default for the CPU device path. The
+# ORT intra-op pool defaults to the host's visible core count, which on many
+#-core CPU boxes oversubscribes the serial pipeline long before it helps; an
+# explicit ORT_INTRA_OP_THREADS in the host environment always wins.
+CPU_ORT_INTRA_OP_THREADS = "4"
 _IDENTIFIER = re.compile(r"[a-f0-9]{32}")
 _SHA256 = re.compile(r"[a-f0-9]{64}")
 _COLOR_ORDER = ("white", "green", "red", "blue", "orange", "yellow")
@@ -546,6 +553,30 @@ def _nvdec_policy() -> str:
     return policy
 
 
+def _decode_device() -> str:
+    """Resolve the decode device, rejecting contradictions with NVDEC policy."""
+
+    device = (os.environ.get(DECODE_DEVICE_ENV, "").strip() or "cuda")
+    if device not in DECODE_DEVICES:
+        raise _error(
+            "invalid_configuration",
+            f"{DECODE_DEVICE_ENV} must be cpu or cuda",
+            exit_status=6,
+        )
+    if device == "cpu":
+        policy = os.environ.get("CUBED_NVDEC", "").strip().lower()
+        if policy == "require":
+            # An explicit GPU requirement is operator intent, not noise to
+            # silently swallow on a CPU run.
+            raise _error(
+                "invalid_configuration",
+                f"{DECODE_DEVICE_ENV}=cpu rejects CUBED_NVDEC=require; "
+                "a CPU run cannot require NVDEC",
+                exit_status=6,
+            )
+    return device
+
+
 def _prepare_workstation_payload(
     context: DecodeRunContext,
     *,
@@ -722,7 +753,7 @@ def _prepare_workstation_payload(
 # BASH_ENV and ENV are dropped too: a non-interactive shell sources them at
 # startup, which re-injects host exports into pipeline scripts even when the
 # runner hands the child a clean environment.
-CUBED_ENV_PASSTHROUGH = frozenset({"CUBED_NVDEC"})
+CUBED_ENV_PASSTHROUGH = frozenset({"CUBED_NVDEC", DECODE_DEVICE_ENV})
 _SHELL_STARTUP_INJECTORS = frozenset({"BASH_ENV", "ENV"})
 
 
@@ -746,11 +777,19 @@ def _base_environment(repo_root: Path) -> dict[str, str]:
     if environment.get("PATH"):
         path_entries.append(environment["PATH"])
     environment["PATH"] = os.pathsep.join(path_entries)
-    # The legacy alignment extractor otherwise accepts ONNX Runtime's automatic
-    # CPU fallback when CUDA libraries cannot be loaded. Canonical Decode must
-    # preload pip-managed CUDA/cuDNN and prove the created session kept CUDA.
-    environment["CUBED_ORT_PROVIDERS"] = "cuda"
-    environment["CUBED_ORT_REQUIRE_CUDA"] = "1"
+    if _decode_device() == "cuda":
+        # The legacy alignment extractor otherwise accepts ONNX Runtime's
+        # automatic CPU fallback when CUDA libraries cannot be loaded.
+        # Canonical Decode must preload pip-managed CUDA/cuDNN and prove the
+        # created session kept CUDA.
+        environment["CUBED_ORT_PROVIDERS"] = "cuda"
+        environment["CUBED_ORT_REQUIRE_CUDA"] = "1"
+    else:
+        # CPU runs stay on CPUExecutionProvider with no CUDA requirement, and
+        # get a conservative inference thread cap unless the host set one.
+        environment["CUBED_ORT_PROVIDERS"] = "cpu"
+        environment["CUBED_ORT_REQUIRE_CUDA"] = "0"
+        environment.setdefault("ORT_INTRA_OP_THREADS", CPU_ORT_INTRA_OP_THREADS)
     return environment
 
 
@@ -817,6 +856,7 @@ def run(
 
     context = _load_context(request_path, output_path)
     repo_root = _repo_root()
+    device = _decode_device()
     assets = _verify_runtime_assets(context, repo_root)
     _materialize_canonical_trust_model(repo_root, Path(assets["read-trust-model"]))
     centroids = _write_centroids(context)
@@ -842,31 +882,36 @@ def run(
             str(context.video_path),
             "--centroids-json",
             str(centroids),
-            "--gpu-reads",
-            "--gpu-warp",
             "--out",
             str(reads),
         ]
+        if device == "cuda":
+            geo_command.extend(["--gpu-reads", "--gpu-warp"])
         if context.workstation_context is not None:
             geo_command.extend(["--workstation-out", str(workstation)])
-        policy = _nvdec_policy()
-        if policy == "off":
+        if device == "cpu":
+            # CPU runs use geo_read's serial OpenCV/ONNX path: no NVDEC
+            # probing, no --gpu-decode flag, no inherited CUBED_GPU_DECODE.
             environment.pop("CUBED_GPU_DECODE", None)
-        elif _nvdec_available(
-            repo_root,
-            context.video_path,
-            environment=environment,
-            runner=runner,
-        ):
-            geo_command.append("--gpu-decode")
-        elif policy == "require":
-            raise _error(
-                "nvdec_unavailable",
-                "NVDEC is required but failed its exact-video probe",
-                exit_status=6,
-            )
         else:
-            environment.pop("CUBED_GPU_DECODE", None)
+            policy = _nvdec_policy()
+            if policy == "off":
+                environment.pop("CUBED_GPU_DECODE", None)
+            elif _nvdec_available(
+                repo_root,
+                context.video_path,
+                environment=environment,
+                runner=runner,
+            ):
+                geo_command.append("--gpu-decode")
+            elif policy == "require":
+                raise _error(
+                    "nvdec_unavailable",
+                    "NVDEC is required but failed its exact-video probe",
+                    exit_status=6,
+                )
+            else:
+                environment.pop("CUBED_GPU_DECODE", None)
 
         reads_environment = dict(environment)
         reads_environment["CUBED_FACE_POSE_MODEL"] = str(assets["pose-model"])

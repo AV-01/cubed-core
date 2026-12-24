@@ -3,29 +3,52 @@ import {
   ROUTE_GUIDE_LINK_TARGET,
   routeGuideDocumentHref,
 } from "../routeGuideLinks";
-import type { GpuCapability, RemoteHost } from "../types";
+import type { DecodeDevice, GpuCapability, RemoteHost } from "../types";
 import "./ComputeTargetSelector.css";
 
-function localCudaSummary(gpu: GpuCapability | null): string {
+// Absent device means cuda: older capability payloads never said, and their
+// workbenches gate local decode on a present GPU.
+export function localDecodeDevice(
+  capabilityDevice: DecodeDevice | undefined,
+): DecodeDevice {
+  return capabilityDevice === "cpu" ? "cpu" : "cuda";
+}
+
+function localTargetLabel(device: DecodeDevice): string {
+  return device === "cpu"
+    ? "Local CPU (this workbench)"
+    : "Local CUDA (this workbench)";
+}
+
+function localTargetSummary(
+  device: DecodeDevice,
+  gpu: GpuCapability | null,
+): string {
+  if (device === "cpu") {
+    return gpu === null
+      ? "Checking the decode runtime on this workbench…"
+      : "Decoding runs on this workbench's CPU. No GPU is required.";
+  }
   if (gpu === null) return "Checking CUDA on this workbench…";
   if (!gpu.available) {
     return gpu.reason
       ? `Local CUDA unavailable: ${gpu.reason}`
       : "Local CUDA unavailable on this workbench.";
   }
-  const device = gpu.devices[0];
-  if (!device) return "CUDA detected on this workbench.";
+  const gpuDevice = gpu.devices[0];
+  if (!gpuDevice) return "CUDA detected on this workbench.";
   const memory =
-    typeof device.memory_mib === "number"
-      ? ` · ${Math.round(device.memory_mib / 1024)} GiB`
+    typeof gpuDevice.memory_mib === "number"
+      ? ` · ${Math.round(gpuDevice.memory_mib / 1024)} GiB`
       : "";
   const extra = gpu.devices.length > 1 ? ` · ${gpu.devices.length} GPUs` : "";
-  return `${device.name}${memory}${extra}`;
+  return `${gpuDevice.name}${memory}${extra}`;
 }
 
 /**
  * Selects where one decode job runs. Empty is an intentional value: it means
- * Local CUDA and omits remote_host from the request. Configured remote hosts
+ * the workbench itself and omits remote_host from the request, on CPU or a
+ * local CUDA GPU, whichever its decode runtime uses. Configured remote hosts
  * are opt-in and never replace local as an automatic fallback.
  */
 export function ComputeTargetSelector({
@@ -33,6 +56,7 @@ export function ComputeTargetSelector({
   selectedId,
   onChange,
   localGpu,
+  localDevice = "cuda",
   idPrefix,
   disabled = false,
   loading = false,
@@ -42,6 +66,7 @@ export function ComputeTargetSelector({
   selectedId: string;
   onChange: (next: string) => void;
   localGpu: GpuCapability | null;
+  localDevice?: DecodeDevice;
   idPrefix: string;
   disabled?: boolean;
   loading?: boolean;
@@ -52,7 +77,12 @@ export function ComputeTargetSelector({
   const noteId = `${idPrefix}-compute-target-note`;
   const localGuideId = `${idPrefix}-local-gpu-guide`;
   const remoteGuideId = `${idPrefix}-remote-gpu-guide`;
-  const localUnavailable = localGpu !== null && !localGpu.available;
+  // CPU decode needs no GPU, so the local option stays selectable regardless
+  // of the CUDA report. A CUDA workbench without a GPU keeps it disabled.
+  const localUnavailable =
+    localDecodeDevice(localDevice) === "cuda" &&
+    localGpu !== null &&
+    !localGpu.available;
 
   return (
     <div className="compute-target-control">
@@ -65,7 +95,7 @@ export function ComputeTargetSelector({
         onChange={(event) => onChange(event.target.value)}
       >
         <option value="" disabled={localUnavailable}>
-          Local CUDA (this workbench)
+          {localTargetLabel(localDecodeDevice(localDevice))}
         </option>
         {hosts.map((host) => (
           <option key={host.id} value={host.id}>
@@ -77,7 +107,7 @@ export function ComputeTargetSelector({
       <small className="compute-target-note" id={noteId}>
         {selectedHost
           ? "Remote target configured · run readiness to verify it."
-          : localCudaSummary(localGpu)}
+          : localTargetSummary(localDecodeDevice(localDevice), localGpu)}
       </small>
 
       {loading && (
@@ -113,8 +143,8 @@ export function ComputeTargetSelector({
       <details className="compute-target-setup">
         <summary>
           <span>
-            <strong>Set up a GPU</strong>
-            <small>Local CUDA or remote / Vast.ai</small>
+            <strong>Set up decoding</strong>
+            <small>CPU, local CUDA, or remote / Vast.ai</small>
           </span>
         </summary>
 
@@ -138,6 +168,12 @@ export function ComputeTargetSelector({
                 </code>
               </li>
             </ol>
+            <p className="compute-target-setup-footnote">
+              CUDA accelerates decoding but is not required: the same
+              reconstruction runs on this machine's CPU, just serially.
+              <code>make bootstrap-decode-cpu</code>
+              <code>make workbench-decode-cpu</code>
+            </p>
           </section>
 
           <section aria-labelledby={remoteGuideId}>
@@ -178,7 +214,7 @@ export function ComputeTargetSelector({
           <p className="compute-target-setup-footnote">
             These live Decode commands require Linux or WSL2. A listed target
             is configured, not proven ready. Readiness checks SSH, CUDA, and
-            required assets.{" "}
+            required assets where the target uses them.{" "}
             <a
               href={routeGuideDocumentHref("docs/CLOUD_GPU.md")}
               target={ROUTE_GUIDE_LINK_TARGET}

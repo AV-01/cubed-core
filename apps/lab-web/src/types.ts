@@ -182,11 +182,21 @@ export interface RemoteHostsResponse {
   env_default_id: string | null;
 }
 
+/**
+ * Compute device a local decode job runs on. "cpu" is the serial
+ * OpenCV/ONNX runtime that needs no GPU; "cuda" is the GPU runtime.
+ */
+export type DecodeDevice = "cpu" | "cuda";
+
 export interface DecodeJobCapability {
   enabled: boolean;
   status: "available" | "configured-external" | "disabled" | "misconfigured";
   runner_kind: "native" | "external" | "disabled";
   runner_label?: string | null;
+  // Where this API host runs local decode jobs. Older payloads omit it;
+  // absent keeps meaning "cuda" so existing capability fixtures stay
+  // GPU-gated.
+  device?: DecodeDevice;
   reason: string | null;
   request_schema: string;
   output_schema: "cubed-core/decode-result-v1";

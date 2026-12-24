@@ -11,10 +11,10 @@
 # assembles the local-camera profile; tests compare its emitted flags and stamp
 # directly with config/decode-runtime-v1.json.
 #
-# DRY RUN by default. A real run needs a CUDA box, the downloaded release assets
-# (tracker models, read-trust artifact, calibration), and the per-tag decode
-# inputs staged below. Set CUBED_RESEARCH_DECODE_EXECUTE=1 to actually invoke it.
-# Heavy compute must run on a GPU box, never a laptop.
+# DRY RUN by default. A real run needs the downloaded release assets and the
+# per-tag decode inputs staged below. Set CUBED_RESEARCH_DECODE_EXECUTE=1 to
+# invoke it. CUBED_CORE_DECODE_DEVICE=cpu disables optional CUDA acceleration;
+# the legal-state decoder and its evidence requirements remain unchanged.
 # ============================================================================
 set -euo pipefail
 
@@ -87,10 +87,17 @@ fi
 # Behaviour env (folded into the CFG_HASH above) + pure-speed env (CFG-neutral,
 # auto-falls-back to CPU when CUDA is absent).
 export CUBED_SCRUB_MICROREST_CANDIDACY=1 CUBED_SCRUB_CLUSTER_FALLBACK=1
-export CUBED_GPU_SCORING="${CUBED_GPU_SCORING:-1}" CUBED_GPU_MIN_STATES="${CUBED_GPU_MIN_STATES:-128}"
-export CUBED_GPU_SCRUB_SCORE=1 CUBED_SCRUB_FAST_OM=1 CUBED_GPU_SCRUB_BATCH=1
-export CUBED_GPU_SCRUB_FUSED_READS=1 CUBED_GPU_SCRUB_DEVICE_BEAM=1 CUBED_GPU_SCRUB_STATEFUL_DP=1
-export CUBED_ABS_SEGMENT_CACHE=1 CUBED_GPU_TRUST_BATCH=1
+GPU_ACCEL=1
+if [ "${CUBED_CORE_DECODE_DEVICE:-cuda}" = "cpu" ]; then
+  GPU_ACCEL=0
+  export CUBED_GPU_SCORING=0
+else
+  export CUBED_GPU_SCORING="${CUBED_GPU_SCORING:-1}"
+fi
+export CUBED_GPU_MIN_STATES="${CUBED_GPU_MIN_STATES:-128}"
+export CUBED_GPU_SCRUB_SCORE="$GPU_ACCEL" CUBED_SCRUB_FAST_OM=1 CUBED_GPU_SCRUB_BATCH="$GPU_ACCEL"
+export CUBED_GPU_SCRUB_FUSED_READS="$GPU_ACCEL" CUBED_GPU_SCRUB_DEVICE_BEAM="$GPU_ACCEL" CUBED_GPU_SCRUB_STATEFUL_DP="$GPU_ACCEL"
+export CUBED_ABS_SEGMENT_CACHE=1 CUBED_GPU_TRUST_BATCH="$GPU_ACCEL"
 
 # Import environment: repo root (so detect/core/analysis resolve) + scripts/ (so
 # the bare trellis_gt/calib_util/cell_common/occ_mask imports resolve).
@@ -132,7 +139,7 @@ echo "[run_research_decode] FLAGS: $CFG${PASSTHROUGH[*]:+ ${PASSTHROUGH[*]}}"
 echo "[run_research_decode] command: ${CMD[*]}"
 
 if [ "${CUBED_RESEARCH_DECODE_EXECUTE:-0}" != "1" ]; then
-  echo "[run_research_decode] DRY RUN (set CUBED_RESEARCH_DECODE_EXECUTE=1 to execute on a CUDA box with release assets present)." >&2
+  echo "[run_research_decode] DRY RUN (set CUBED_RESEARCH_DECODE_EXECUTE=1 to execute with release assets present; CUBED_CORE_DECODE_DEVICE=cpu selects CPU)." >&2
   exit 0
 fi
 

@@ -9,8 +9,8 @@ The public workflow is intentionally small:
 1. **Demo** shows one preserved run with synchronized video, overlays, face
    reads, alignment timeline, moves, and reconstruction. It needs no GPU.
 2. **Decode** runs the complete `local_camera_v1` pipeline on a published
-   Hugging Face video or your own compatible recording. Live decode needs an
-   NVIDIA CUDA GPU.
+   Hugging Face video or your own compatible recording. Decode supports CPU
+   or NVIDIA CUDA for offline reconstruction.
 3. **Runs** keeps Decode history and opens the same artifact for read-only
    frame inspection. Runs never starts or retries compute.
 4. **Add video** displays a scramble for a new recording, then accepts the
@@ -83,8 +83,17 @@ make docker-cpu
 ```
 
 The base workbench can run Demo, Runs, Decode preparation, and Label without a
-GPU. A live Decode job still needs CUDA on this machine or on a configured
-remote host.
+GPU. For full local CPU decoding, prepare the CPU environment after setup:
+
+```bash
+make bootstrap-decode-cpu BOOTSTRAP_PYTHON=python3.12
+make download-assets
+make workbench-decode-cpu
+```
+
+This uses the released models and the same camera-only move search, without
+PyTorch or NVIDIA libraries. Processing is offline, not a live webcam timer.
+The default CUDA path and configured remote CUDA hosts remain available.
 
 ## Run the public dataset
 
@@ -125,14 +134,15 @@ honest contract for that starting-state sequence. See the
 [pinned Hugging Face quickstart](docs/tutorials/DECODE.md#pinned-hugging-face-quickstart).
 
 The **Compute target** selector always offers
-**Local CUDA (this workbench)**. Any configured remote or Vast.ai GPU hosts
-appear in that same selector. Both paths return the same
-`cubed-core/decode-result` v1 JSON document. The native Windows workbench can
-prepare a request but cannot submit to either target. Run it under WSL2 or
+**Local CPU (this workbench)** in CPU mode, or **Local CUDA (this workbench)**
+otherwise. Any configured remote or Vast.ai GPU hosts appear in that same
+selector. All targets return the same `cubed-core/decode-result` v1 JSON
+document. The native Windows workbench can prepare a request but cannot submit
+to either target. Run it under WSL2 or
 Linux first. See:
 
 - [Decode and Runs](docs/tutorials/DECODE.md)
-- [GPU setup, including Vast.ai](docs/CLOUD_GPU.md)
+- [CPU and GPU setup, including Vast.ai](docs/CLOUD_GPU.md)
 - [Public dataset](docs/DATASET.md)
 
 ## Add your own recording
@@ -247,7 +257,7 @@ The maintained user documents are:
 - [Decode and Runs](docs/tutorials/DECODE.md)
 - [Label](docs/tutorials/LABEL.md)
 - [Dataset](docs/DATASET.md)
-- [GPU setup](docs/CLOUD_GPU.md)
+- [CPU and GPU setup](docs/CLOUD_GPU.md)
 - [Evidence](docs/EVIDENCE.md)
 - [Privacy](docs/PRIVACY.md)
 - [Licensing](docs/LICENSING.md)

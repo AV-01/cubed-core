@@ -203,12 +203,84 @@ def test_shell_runner_matches_checked_local_profile(tmp_path: Path) -> None:
 def test_video_bridge_probes_nvdec_before_enabling_it() -> None:
     runner = (REPOSITORY_ROOT / "scripts" / "run_research_reads.sh").read_text(encoding="utf-8")
     geo_command = runner.split("GEO_CMD=(", 1)[1].split("EVENTS_CMD=(", 1)[0]
-    assert "--gpu-reads" in geo_command
-    assert "--gpu-warp" in geo_command
+    # GPU reads/warp stay in the released position on the cuda device and are
+    # dropped only by the CPU device branch, never inline in the base command.
+    assert 'GEO_GPU_FLAGS=(--gpu-reads --gpu-warp)' in runner
+    assert '"${GEO_GPU_FLAGS[@]}"' in geo_command
+    assert '[ "$DECODE_DEVICE" = "cpu" ] && GEO_GPU_FLAGS=()' in runner
     assert "--gpu-decode" not in geo_command
     assert 'python3 "$NVDEC_CHECK" --video "$VIDEO"' in runner
     assert "GEO_CMD+=(--gpu-decode)" in runner
     assert "host (NVDEC unavailable for this video)" in runner
+
+
+def test_video_bridge_cpu_device_skips_gpu_and_nvdec(tmp_path: Path) -> None:
+    """An explicit CUBED_CORE_DECODE_DEVICE=cpu takes the serial CPU path with
+    no GPU flags, no NVDEC probe, and rejects a contradictory NVDEC=require."""
+
+    result = subprocess.run(
+        [
+            "bash",
+            str(REPOSITORY_ROOT / "scripts" / "run_research_reads.sh"),
+            "gtD1s",
+            "--video",
+            "/captures/gtD1s.mp4",
+        ],
+        capture_output=True,
+        text=True,
+        cwd=REPOSITORY_ROOT,
+        env={
+            "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+            "CUBED_CORE_DECODE_DEVICE": "cpu",
+        },
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    out = result.stdout
+    assert "device=cpu" in out
+    assert "video-decode=host (cpu device) policy=auto" in out
+    assert "--gpu-reads" not in out
+    assert "--gpu-warp" not in out
+    assert "--gpu-decode" not in out
+    assert "DRY RUN" in result.stderr
+
+    contradictory = subprocess.run(
+        [
+            "bash",
+            str(REPOSITORY_ROOT / "scripts" / "run_research_reads.sh"),
+            "gtD1s",
+            "--video",
+            "/captures/gtD1s.mp4",
+        ],
+        capture_output=True,
+        text=True,
+        cwd=REPOSITORY_ROOT,
+        env={
+            "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+            "CUBED_CORE_DECODE_DEVICE": "cpu",
+            "CUBED_NVDEC": "require",
+        },
+    )
+    assert contradictory.returncode == 1
+    assert "cannot require NVDEC" in contradictory.stderr
+
+    invalid = subprocess.run(
+        [
+            "bash",
+            str(REPOSITORY_ROOT / "scripts" / "run_research_reads.sh"),
+            "gtD1s",
+            "--video",
+            "/captures/gtD1s.mp4",
+        ],
+        capture_output=True,
+        text=True,
+        cwd=REPOSITORY_ROOT,
+        env={
+            "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+            "CUBED_CORE_DECODE_DEVICE": "gpu",
+        },
+    )
+    assert invalid.returncode == 2
+    assert "CUBED_CORE_DECODE_DEVICE must be cpu or cuda" in invalid.stderr
 
 
 def test_nvdec_probe_rejects_a_missing_video(tmp_path: Path) -> None:

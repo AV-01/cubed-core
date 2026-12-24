@@ -80,7 +80,7 @@ from .job_runtime import (
 )
 from .public_ground_truth import try_build_public_ground_truth_diagnostic
 from .remote_hosts import RemoteHost, RemoteHostsError, resolve_remote_host
-from .settings import DECODE_COMMAND_ENV, DECODE_MODE_ENV, Settings
+from .settings import DECODE_COMMAND_ENV, DECODE_DEVICE_ENV, DECODE_MODE_ENV, Settings
 from .workspace import Workspace, WorkspaceError
 
 _LOGGER = logging.getLogger(__name__)
@@ -334,6 +334,7 @@ def decode_capability(settings: Settings) -> dict[str, Any]:
         "runner_label": settings.decode_runner_label or None,
         "reason": readiness.reason,
         "executable": readiness.executable,
+        "device": settings.decode_device,
         "profile": PROFILE_NAME,
         "execution_host": "runner-host",
         "evidence_scope": DECODE_EVIDENCE_SCOPE,
@@ -763,6 +764,17 @@ def _runner_environment(
     environment["CUBED_CORE_DECODE_MODE"] = settings.decode_mode
     environment["CUBED_CORE_REPO_ROOT"] = str(settings.repo_root)
     environment["CUBED_CORE_DECODE_RUNNER_LABEL"] = settings.decode_runner_label
+    if overrides is None:
+        # Local device selection travels with the request's own runner and
+        # overwrites any inherited value from the server's own environment.
+        environment[DECODE_DEVICE_ENV] = settings.decode_device
+    else:
+        # A remote-host job executes on its own hardware, so the API host's
+        # device selection never reaches it: only the CUBED_REMOTE_* overrides
+        # below describe that machine. Dropping the inherited value too keeps
+        # a CPU-only API host from silently forcing a remote GPU worker onto
+        # CPU (or vice versa).
+        environment.pop(DECODE_DEVICE_ENV, None)
     if overrides:
         environment.update(overrides)
     return environment

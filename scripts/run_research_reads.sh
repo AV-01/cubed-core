@@ -82,13 +82,17 @@ RD_V2="/tmp/reads_${tag}_v2.pkl"        # gen_motion_events hardcoded input name
 EV="/tmp/motion_events_${tag}.json"
 AF="/tmp/alignfeat_${tag}_new.npz"
 
-# geo_read invocation. Extra "$@" (e.g. --video <path>, --motion-gate,
-# --align-thresh <v>) pass through to geo_read unchanged.
-GEO_CMD=(python3 -u "$GR" --tag "$tag" "$@" \
-  --centroids-json "$CENTROIDS" --gpu-reads --gpu-warp --out "$RD")
-EVENTS_CMD=(python3 -u "$GME" "$tag" "$EV")
-ALIGN_CMD=(env "CUBED_ALIGNED_MODEL=$ALIGNED_MODEL" python3 -u "$EAF" \
-  --tag "$tag" --video "$VIDEO" --out "$AF")
+# Decode device: cuda (default) keeps the released GPU pipeline; an explicit
+# CUBED_CORE_DECODE_DEVICE=cpu takes geo_read's serial OpenCV/ONNX path with
+# no --gpu-reads/--gpu-warp and no NVDEC probing or flags.
+DECODE_DEVICE="${CUBED_CORE_DECODE_DEVICE:-cuda}"
+case "$DECODE_DEVICE" in
+  cpu|cuda) ;;
+  *)
+    echo "run_research_reads: CUBED_CORE_DECODE_DEVICE must be cpu or cuda" >&2
+    exit 2
+    ;;
+esac
 
 NVDEC_POLICY="${CUBED_NVDEC:-auto}"
 case "$NVDEC_POLICY" in
@@ -99,25 +103,43 @@ case "$NVDEC_POLICY" in
     ;;
 esac
 
-NVDEC_SELECTED="probe-on-execute"
-if [ "${CUBED_RESEARCH_DECODE_EXECUTE:-0}" = "1" ]; then
-  if [ "$NVDEC_POLICY" = "off" ]; then
-    NVDEC_SELECTED="host (disabled)"
-    unset CUBED_GPU_DECODE
-  elif python3 "$NVDEC_CHECK" --video "$VIDEO"; then
-    GEO_CMD+=(--gpu-decode)
-    NVDEC_SELECTED="nvdec"
-  elif [ "$NVDEC_POLICY" = "require" ]; then
-    echo "run_research_reads: NVDEC is required but failed its exact-video probe" >&2
+# geo_read invocation. Extra "$@" (e.g. --video <path>, --motion-gate,
+# --align-thresh <v>) pass through to geo_read unchanged. GPU reads/warp stay
+# in their released position on the cuda device and drop out entirely on cpu.
+GEO_GPU_FLAGS=(--gpu-reads --gpu-warp)
+[ "$DECODE_DEVICE" = "cpu" ] && GEO_GPU_FLAGS=()
+GEO_CMD=(python3 -u "$GR" --tag "$tag" "$@" \
+  --centroids-json "$CENTROIDS" "${GEO_GPU_FLAGS[@]}" --out "$RD")
+EVENTS_CMD=(python3 -u "$GME" "$tag" "$EV")
+ALIGN_CMD=(env "CUBED_ALIGNED_MODEL=$ALIGNED_MODEL" python3 -u "$EAF" \
+  --tag "$tag" --video "$VIDEO" --out "$AF")
+
+if [ "$DECODE_DEVICE" = "cpu" ]; then
+  if [ "$NVDEC_POLICY" = "require" ]; then
+    echo "run_research_reads: CUBED_CORE_DECODE_DEVICE=cpu rejects CUBED_NVDEC=require; a CPU run cannot require NVDEC" >&2
     exit 1
-  else
-    NVDEC_SELECTED="host (NVDEC unavailable for this video)"
-    unset CUBED_GPU_DECODE
   fi
+  NVDEC_SELECTED="host (cpu device)"
+  unset CUBED_GPU_DECODE
+elif [ "${CUBED_RESEARCH_DECODE_EXECUTE:-0}" != "1" ]; then
+  NVDEC_SELECTED="probe-on-execute"
+elif [ "$NVDEC_POLICY" = "off" ]; then
+  NVDEC_SELECTED="host (disabled)"
+  unset CUBED_GPU_DECODE
+elif python3 "$NVDEC_CHECK" --video "$VIDEO"; then
+  GEO_CMD+=(--gpu-decode)
+  NVDEC_SELECTED="nvdec"
+elif [ "$NVDEC_POLICY" = "require" ]; then
+  echo "run_research_reads: NVDEC is required but failed its exact-video probe" >&2
+  exit 1
+else
+  NVDEC_SELECTED="host (NVDEC unavailable for this video)"
+  unset CUBED_GPU_DECODE
 fi
 
 echo "[run_research_reads] tag=$tag"
 echo "[run_research_reads] PYTHONPATH=$PYTHONPATH"
+echo "[run_research_reads] device=$DECODE_DEVICE"
 echo "[run_research_reads] video-decode=$NVDEC_SELECTED policy=$NVDEC_POLICY"
 echo "[run_research_reads] 1/4 reads:   ${GEO_CMD[*]}"
 echo "[run_research_reads] 2/4 events:  ${EVENTS_CMD[*]}   (reads $RD_V2)"

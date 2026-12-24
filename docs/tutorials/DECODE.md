@@ -26,7 +26,7 @@ A live run needs:
 - a six-color calibration, preferably sampled from that video's visible stickers
 - the released camera models and read-trust model
 - FFmpeg and FFprobe
-- an NVIDIA CUDA host
+- a CPU Decode environment or an NVIDIA CUDA host
 
 The beta native Windows path is intended for recording preparation and Runs.
 It rejects the bundled local and remote Decode runners. On a Windows computer,
@@ -99,8 +99,8 @@ one:
 2. Choose **Published dataset shared calibration** and lock the video and
    scramble.
 3. Read the calibration warning. It is expected for this corpus.
-4. In **Compute target**, choose **Local CUDA (this workbench)** or a configured
-   remote GPU host.
+4. In **Compute target**, choose **Local CPU (this workbench)** in CPU mode,
+   **Local CUDA (this workbench)** in CUDA mode, or a configured remote GPU host.
 5. Confirm that preflight is ready, then select **Run decode**.
 6. When the attempt finishes, choose **Open in Runs** or **Download run JSON**.
 
@@ -169,17 +169,29 @@ The repository does not include a phone recorder or pairing flow. Do not create
 placeholder teacher, BLE, or IMU files. They do not make a recording
 Decode-ready.
 
-## Choose local or remote CUDA
+## Choose local CPU or local/remote CUDA
 
 The page uses one **Compute target** selector:
 
-- **Local CUDA (this workbench)** runs on the machine hosting the API.
+- **Local CPU (this workbench)** uses the API host's CPU when
+  `CUBED_CORE_DECODE_DEVICE=cpu`.
+- **Local CUDA (this workbench)** uses the API host's NVIDIA GPU in CUDA mode.
 - A configured remote or Vast.ai entry uses the bundled SSH bridge.
 
-Both choices use native mode and produce the same result contract. A host
+All targets use native mode and produce the same result contract. A host
 appearing in the selector means only that its configuration parsed. Preflight
 reports the checks it performed. Only the terminal attempt records whether the
 job completed on its input.
+
+For local CPU:
+
+```bash
+make bootstrap-decode-cpu BOOTSTRAP_PYTHON=python3.12
+make workbench-decode-cpu
+```
+
+CPU mode uses the same models and legal-state decoder without CUDA, NVDEC,
+or PyTorch. It processes all frames and may take longer than the recording.
 
 For local CUDA:
 
@@ -222,7 +234,7 @@ The runtime authority is
 Its executable mirror is `scripts/run_research_decode.sh`. Model choice and
 decoder flags stay in those versioned files rather than the browser. The
 workbench is the supported OSS entry point. Lower-level research automation
-uses that canonical runner on CUDA, never a laptop CPU.
+uses that same canonical runner with the selected CPU or CUDA backend.
 
 ## Result and attempt status
 
@@ -382,9 +394,10 @@ make decode-preflight CAPTURE=<full-capture-id>
 
 ### No compute target is available
 
-Local CUDA requires the workbench to run from `.venv-decode-gpu` with native
-decode enabled. A remote entry requires non-interactive SSH and a provisioned
-CUDA environment. Use [GPU setup](../CLOUD_GPU.md).
+Local CPU requires `.venv-decode-cpu` and native CPU decode enabled. Use
+`make workbench-decode-cpu`. Local CUDA requires the workbench to run from
+`.venv-decode-gpu` with native decode enabled. A remote entry requires
+non-interactive SSH and a provisioned CUDA environment. Use [GPU setup](../CLOUD_GPU.md).
 
 ### The attempt failed
 

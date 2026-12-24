@@ -1676,6 +1676,137 @@ test("Decode keeps a restored result primary when Local CUDA is unavailable", as
   });
 });
 
+test("Decode on a CPU device runs locally without a GPU", async ({ page }) => {
+  await mockWorkbench(page);
+  await page.route("**/api/capabilities", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        ...capabilities,
+        decode_jobs: {
+          ...capabilities.decode_jobs,
+          enabled: true,
+          status: "ready",
+          runner_kind: "native",
+          runner_label: "Built-in decode runner",
+          reason: null,
+          device: "cpu",
+        },
+      }),
+    }),
+  );
+  const submittedRequests: string[] = [];
+  await page.route(
+    "**/api/captures/*/decode-preflight",
+    (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          schema: "cubed-core/decode-preflight",
+          schema_version: 1,
+          recording_id: CAPTURE_A,
+          status: "ready",
+          ready: true,
+          execution_allowed: true,
+          profile: "local_camera_v1",
+          config: {
+            name: "e2e",
+            cfg_hash: "0",
+            cfg_hash_algorithm: "posix-cksum",
+            derived_from_cfg_hash: "0",
+            evidence_status: "test",
+          },
+          checks: [],
+          missing: [],
+          warnings: [],
+        }),
+      }),
+  );
+  await page.route("**/api/captures/*/decode-jobs", (route) => {
+    if (route.request().method() !== "POST") {
+      // The restore probe expects the collection route to answer.
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ jobs: [] }),
+      });
+    }
+    submittedRequests.push(route.request().url());
+    return route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        schema: "cubed-core/decode-job-status-v1",
+        schema_version: 1,
+        job_id: "cpu-device-job",
+        capture_id: CAPTURE_A,
+        status: "succeeded",
+        created_at: "2026-12-23T12:00:00Z",
+        started_at: "2026-12-23T12:00:01Z",
+        finished_at: "2026-12-23T12:00:05Z",
+        return_code: 0,
+        log: "decode complete",
+        log_truncated: false,
+        error: null,
+        result_available: true,
+        result_url: "/api/decode/jobs/cpu-device-job/result",
+        result_sha256: "0".repeat(64),
+        result_bytes: 512,
+        replay_solved_reached: true,
+      }),
+    });
+  });
+  await page.route("**/api/decode/jobs/*/result", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        schema: "cubed-core/decode-result",
+        schema_version: 1,
+        recording_id: CAPTURE_A,
+        status: "completed",
+        profile: "local_camera_v1",
+        config: {
+          name: "e2e",
+          cfg_hash: "0",
+          cfg_hash_algorithm: "posix-cksum",
+        },
+        inputs: [],
+        moves: ["R", "U"],
+        endpoint: { solved_reached: true },
+        evaluation: null,
+        provenance: {
+          runtime_version: "e2e",
+          finished_at: "2026-12-23T12:00:05Z",
+        },
+      }),
+    }),
+  );
+
+  await page.goto(`/decode?capture=${CAPTURE_A}`);
+  await expect(
+    page.getByRole("option", { name: "Local CPU (this workbench)" }),
+  ).toBeEnabled();
+  await expect(page.getByLabel("Compute target")).toHaveValue("");
+  await expect(
+    page.getByText("Choose an available compute target."),
+  ).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Run decode" })).toBeEnabled({
+    timeout: 15_000,
+  });
+  await page.getByRole("button", { name: "Run decode" }).click();
+  await expect(page.locator(".decode-result-panel")).toBeVisible({
+    timeout: 15_000,
+  });
+  // Local submission never carries a remote host, on either device.
+  expect(submittedRequests.length).toBeGreaterThan(0);
+  expect(
+    submittedRequests.every((url) => !url.includes("remote_host")),
+  ).toBe(true);
+});
+
 test("/reconstruct aliases the Decode page", async ({ page }) => {
   await mockWorkbench(page);
   await page.goto(`/reconstruct?capture=${CAPTURE_A}`);

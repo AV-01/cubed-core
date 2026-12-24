@@ -151,6 +151,7 @@ def test_base_environment_strips_inherited_cubed_overrides(
     monkeypatch.setenv("BASH_ENV", "/stale/container/cv_env.sh")
     monkeypatch.setenv("ENV", "/stale/container/sh_env")
     monkeypatch.setenv("UNRELATED_VALUE", "kept")
+    monkeypatch.delenv("CUBED_CORE_DECODE_DEVICE", raising=False)
 
     environment = native_decode_runner._base_environment(tmp_path)
 
@@ -164,6 +165,68 @@ def test_base_environment_strips_inherited_cubed_overrides(
     assert str(tmp_path) in environment["PYTHONPATH"]
     assert environment["CUBED_ORT_PROVIDERS"] == "cuda"
     assert environment["CUBED_ORT_REQUIRE_CUDA"] == "1"
+
+
+def test_base_environment_cpu_device_forces_cpu_ort_and_capped_threads(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A CPU run must not inherit the canonical GPU ORT posture: no CUDA
+    preload requirement, an explicit CPU provider order, and a conservative
+    per-process inference thread cap that an explicit host override wins over.
+    Stale CUBED_* host exports stay stripped on the CPU path too."""
+
+    monkeypatch.setenv("CUBED_CORE_DECODE_DEVICE", "cpu")
+    monkeypatch.setenv("CUBED_NVDEC", "auto")
+    monkeypatch.setenv("CUBED_TRUST_NPZ", "/stale/container/trust.npz")
+    monkeypatch.delenv("ORT_INTRA_OP_THREADS", raising=False)
+
+    environment = native_decode_runner._base_environment(tmp_path)
+
+    assert environment["CUBED_CORE_DECODE_DEVICE"] == "cpu"
+    assert environment["CUBED_ORT_PROVIDERS"] == "cpu"
+    assert environment["CUBED_ORT_REQUIRE_CUDA"] == "0"
+    assert environment["ORT_INTRA_OP_THREADS"] == native_decode_runner.CPU_ORT_INTRA_OP_THREADS
+    assert "CUBED_TRUST_NPZ" not in environment
+
+    monkeypatch.setenv("ORT_INTRA_OP_THREADS", "8")
+    environment = native_decode_runner._base_environment(tmp_path)
+    assert environment["ORT_INTRA_OP_THREADS"] == "8"
+
+
+def test_base_environment_cuda_device_keeps_the_gpu_posture(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("CUBED_CORE_DECODE_DEVICE", "cuda")
+    monkeypatch.delenv("ORT_INTRA_OP_THREADS", raising=False)
+
+    environment = native_decode_runner._base_environment(tmp_path)
+
+    assert environment["CUBED_ORT_PROVIDERS"] == "cuda"
+    assert environment["CUBED_ORT_REQUIRE_CUDA"] == "1"
+    assert "ORT_INTRA_OP_THREADS" not in environment
+
+
+def test_decode_device_rejects_invalid_values_and_cpu_nvdec_require(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("CUBED_NVDEC", raising=False)
+
+    monkeypatch.setenv("CUBED_CORE_DECODE_DEVICE", "CPU")
+    with pytest.raises(NativeDecodeRunnerError, match="must be cpu or cuda"):
+        native_decode_runner._decode_device()
+
+    monkeypatch.setenv("CUBED_CORE_DECODE_DEVICE", "cpu")
+    assert native_decode_runner._decode_device() == "cpu"
+    # auto is a safe default on a CPU run: it never probes NVDEC anyway.
+    monkeypatch.setenv("CUBED_NVDEC", "auto")
+    assert native_decode_runner._decode_device() == "cpu"
+    # An explicit GPU requirement is operator intent and must not be silently
+    # ignored by a CPU run.
+    monkeypatch.setenv("CUBED_NVDEC", "require")
+    with pytest.raises(NativeDecodeRunnerError, match="cannot require NVDEC"):
+        native_decode_runner._decode_device()
 
 
 def test_base_environment_puts_the_runner_interpreter_first_on_path(

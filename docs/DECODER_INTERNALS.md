@@ -107,11 +107,11 @@ These lean on the cell-geometry, occlusion-mask, and GPU helpers in `scripts/`
 decode runner expects, then hands off to Decode.
 
 `run_research_reads.sh` is a dry run by default (`CUBED_RESEARCH_DECODE_EXECUTE=1`
-to invoke), and real standard runs belong on a CUDA machine. The canonical
-reads stage requires `torch.cuda` and the ONNX Runtime CUDA provider and stops
-instead of falling back to CPU. NVDEC may fall back to host video decoding, but
-that is only a video-I/O fallback. It does not make the standard
-`local_camera_v1` pipeline CPU-capable.
+to invoke). `CUBED_CORE_DECODE_DEVICE=cpu` selects the existing serial
+OpenCV/ONNX CPU reads path and NumPy scoring without skipping source frames.
+CUDA mode requires `torch.cuda` and the ONNX Runtime CUDA provider and stops
+instead of silently falling back. NVDEC may independently fall back to host
+video decoding within CUDA mode.
 
 ## Learned parts
 
