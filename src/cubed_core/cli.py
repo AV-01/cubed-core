@@ -180,6 +180,23 @@ def main() -> int:
         help="Create a linked every-other-frame 120 fps capture from a verified 240 fps draft",
     )
     derivative.add_argument("capture_id", help="32-hex workspace capture ID")
+    decode = subparsers.add_parser(
+        "decode",
+        help="Reconstruct moves from one solve video without starting the workbench",
+    )
+    decode.add_argument("--video", type=Path, required=True)
+    decode.add_argument("--scramble", required=True)
+    decode.add_argument("--calibration", type=Path, required=True)
+    decode.add_argument("--output-dir", type=Path)
+    decode.add_argument("--workspace", type=Path)
+    decode.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
+    decode.add_argument(
+        "--camera-facing",
+        choices=("front", "back", "external", "unknown"),
+        default="unknown",
+    )
+    decode.add_argument("--mirrored", action="store_true")
+    decode.add_argument("--notes", default="")
     args = parser.parse_args()
     if args.command == "package-tracker-models":
         return _package_tracker_models(args.spec, args.output_dir)
@@ -201,6 +218,27 @@ def main() -> int:
         )
     if args.command == "derive-240-to-120":
         return _derive_240_to_120(settings, args.capture_id)
+    if args.command == "decode":
+        from .decode_worker import main as decode_main
+
+        return decode_main(
+            [
+                "--video",
+                str(args.video),
+                "--scramble",
+                args.scramble,
+                "--calibration",
+                str(args.calibration),
+                *(["--output-dir", str(args.output_dir)] if args.output_dir else []),
+                *(["--workspace", str(args.workspace)] if args.workspace else []),
+                "--device",
+                args.device,
+                "--camera-facing",
+                args.camera_facing,
+                *(["--mirrored"] if args.mirrored else []),
+                *(["--notes", args.notes] if args.notes else []),
+            ]
+        )
     if args.command == "serve":
         import uvicorn
 
